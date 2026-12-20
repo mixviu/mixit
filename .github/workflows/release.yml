@@ -67,6 +67,26 @@ jobs:
           fi
           "$bin" --version
 
+      # The runners are not trial hosts: mixit try must refuse in one clean
+      # line (no traceback), and an arm host must be refused for its
+      # architecture before any package advice.
+      - name: Check mixit try refuses cleanly
+        working-directory: mixviu
+        run: |
+          bin=target/${{ matrix.target }}/release/mix
+          cp "$bin" ./mixit
+          set +e
+          sudo ./mixit try --dry-run > try.out 2> try.err
+          rc=$?
+          set -e
+          cat try.out try.err
+          test "$rc" = 1
+          ! grep -q Traceback try.out try.err
+          test "$(wc -l < try.err)" = 1
+          if [ "${{ matrix.arch }}" = aarch64 ]; then
+            grep -q '^ARCH: ' try.err
+          fi
+
       - name: Name the artefact
         run: |
           case "$GITHUB_REF" in
