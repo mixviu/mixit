@@ -100,7 +100,7 @@ jobs:
     steps:
       - name: System libraries
         # apps_bundle runs viu --validate-design, so the desktop runtime libraries too.
-        run: pacman -Syu --noconfirm --needed git curl zstd libinput libxkbcommon wayland libdrm mesa seatd pixman systemd-libs dbus fontconfig freetype2 pipewire libpulse alsa-lib libxcb vulkan-icd-loader
+        run: pacman -Syu --noconfirm --needed git curl zstd rustup libinput libxkbcommon wayland libdrm mesa seatd pixman systemd-libs dbus fontconfig freetype2 pipewire libpulse alsa-lib libxcb vulkan-icd-loader
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -115,6 +115,8 @@ jobs:
         working-directory: mixviu
         run: |
           art="$GITHUB_WORKSPACE/art"
+          # third_party_notices runs cargo metadata.
+          rustup show active-toolchain || rustup toolchain install
           chmod 0755 "$art"/mix "$art"/mixd "$art"/viu "$art"/viud "$art"/av "$art"/inputd "$art"/portald "$art"/mix-mcp "$art"/indexd
           start=$(date +%s)
           "$art/mix" tools/apps_bundle.mix "$art/apps.tar" --mix "$art/mix" --assets "$RUNNER_TEMP/mixviu-assets"
