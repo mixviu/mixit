@@ -113,7 +113,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           commit=$(cat dist/MIXVIU_COMMIT)
-          gh release create "$GITHUB_REF_NAME" dist/mixit-* dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/mixit-* dist/SHA256SUMS dist/MIXVIU_COMMIT \
             --repo "$GITHUB_REPOSITORY" --draft \
             --title "mixit ${GITHUB_REF_NAME#v}" \
             --notes "mixit ${GITHUB_REF_NAME#v}, static x86_64 and aarch64 Linux builds of mixviu/mixviu@${commit} (mix with quickstart). Verify with SHA256SUMS and gh attestation verify FILE --repo ${GITHUB_REPOSITORY}."
