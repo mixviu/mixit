@@ -99,7 +99,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: System libraries
-        run: pacman -Syu --noconfirm --needed git curl zstd
+        # apps_bundle runs viu --validate-design, so the desktop runtime libraries too.
+        run: pacman -Syu --noconfirm --needed git curl zstd libinput libxkbcommon wayland libdrm mesa seatd pixman systemd-libs dbus fontconfig freetype2 pipewire libpulse alsa-lib libxcb vulkan-icd-loader
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
