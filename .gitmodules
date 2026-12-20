@@ -1,0 +1,3 @@
+[submodule "mixviu"]
+	path = mixviu
+	url = https://github.com/mixviu/mixviu.git

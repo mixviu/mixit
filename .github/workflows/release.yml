@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Build mixit: the mix engine from the pinned mixviu submodule, with the
+# quickstart feature, as a fully static musl binary for x86_64 and aarch64 on
+# native GitHub runners. A v* tag also makes a draft release with SHA256SUMS
+# and a build-provenance attestation for each binary.
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Install the musl C compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install Rust from mixviu's rust-toolchain.toml
+        working-directory: mixviu
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+          rustc --version
+
+      - name: Build
+        working-directory: mixviu
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p mix --bin mix --features quickstart --target ${{ matrix.target }}
+
+      - name: Check the binary is static and runs
+        working-directory: mixviu
+        run: |
+          bin=target/${{ matrix.target }}/release/mix
+          readelf -l -d "$bin" | tee readelf.txt
+          if grep -q -E 'INTERP|NEEDED' readelf.txt; then
+            echo "mixit has a runtime loader or shared libraries" >&2
+            exit 1
+          fi
+          "$bin" --version
+
+      - name: Name the artefact
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) version="${GITHUB_REF#refs/tags/v}" ;;
+            *) version="dev-${GITHUB_SHA::12}" ;;
+          esac
+          mkdir -p dist
+          cp mixviu/target/${{ matrix.target }}/release/mix "dist/mixit-${version}-${{ matrix.arch }}-linux"
+          chmod 0755 dist/*
+          git -C mixviu rev-parse HEAD > dist/MIXVIU_COMMIT
+          ls -l dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mixit-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mixit-*
+          merge-multiple: true
+          path: dist
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum mixit-* > SHA256SUMS && cat SHA256SUMS MIXVIU_COMMIT
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/mixit-*
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(cat dist/MIXVIU_COMMIT)
+          gh release create "$GITHUB_REF_NAME" dist/mixit-* dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --draft \
+            --title "mixit ${GITHUB_REF_NAME#v}" \
+            --notes "mixit ${GITHUB_REF_NAME#v}, static x86_64 and aarch64 Linux builds of mixviu/mixviu@${commit} (mix with quickstart). Verify with SHA256SUMS and gh attestation verify FILE --repo ${GITHUB_REPOSITORY}."
