@@ -5,7 +5,9 @@
 # every file. Started by hand or by the MixViu hub; the hub verifies the
 # checksums, attestations and build commit before any install or publish.
 name: gold
-run-name: gold ${{ inputs.sha }} ${{ inputs.profile }}
+# A versioned release adds the version, so the hub never takes an unstamped
+# set of the same commit for a stamped one.
+run-name: gold ${{ inputs.sha }} ${{ inputs.profile }}${{ inputs.version != '' && format(' {0}', inputs.version) || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -18,6 +20,10 @@ on:
         default: release
         type: choice
         options: [release, release-fast]
+      version:
+        description: Release version stamped into every binary (MIX_RELEASE_VERSION), e.g. 1.0.0-beta.1; empty for daily golds
+        required: false
+        default: ""
 permissions: {}
 env:
   CARGO_TERM_COLOR: always
@@ -60,7 +66,10 @@ jobs:
       - name: Check inputs
         env:
           SHA: ${{ inputs.sha }}
-        run: echo "$SHA" | grep -qxE '[0-9a-f]{40}'
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "$SHA" | grep -qxE '[0-9a-f]{40}'
+          test -z "$VERSION" || echo "$VERSION" | grep -qxE '[0-9A-Za-z][0-9A-Za-z.+-]{0,63}'
       - name: Free runner disk
         run: rm -rf /host/android/* /host/dotnet/* /host/toolcache/* /host/ghc/* /host/ghcup/*
       - name: System libraries
@@ -77,11 +86,17 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
           PROFILE: ${{ inputs.profile }}
+          # buildinfo stamps it into --version (empty: the plain crate version).
+          MIX_RELEASE_VERSION: ${{ inputs.version }}
         run: |
           test "$(git rev-parse HEAD)" = "$SHA"
           rustup show active-toolchain || rustup toolchain install
           start=$(date +%s)
           cargo build --profile "$PROFILE" --locked -p ${{ matrix.package }} --bin ${{ matrix.name }}
+          if [ -n "$MIX_RELEASE_VERSION" ] && [ "${{ matrix.name }}" = mix ]; then
+            "target/$PROFILE/mix" --version | tee version.txt
+            grep -q "^mix $MIX_RELEASE_VERSION (" version.txt
+          fi
           mkdir -p ../dist
           cp "target/$PROFILE/${{ matrix.name }}" ../dist/
           {

@@ -50,6 +50,19 @@ jobs:
           rustup target add ${{ matrix.target }}
           rustc --version
 
+      # A v* tag stamps its version (the tag without the v) into --version.
+      - name: Release version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          v=""
+          if [ "$REF_TYPE" = tag ]; then
+            v="${REF_NAME#v}"
+            echo "$v" | grep -qxE '[0-9A-Za-z][0-9A-Za-z.+-]{0,63}'
+          fi
+          echo "MIX_RELEASE_VERSION=$v" >> "$GITHUB_ENV"
+
       - name: Build
         working-directory: mixviu
         env:
@@ -64,6 +77,9 @@ jobs:
           if grep -q -E 'INTERP|NEEDED' readelf.txt; then
             echo "mixit has a runtime loader or shared libraries" >&2
             exit 1
+          fi
+          if [ -n "$MIX_RELEASE_VERSION" ]; then
+            "$bin" --version | grep -q "^mix $MIX_RELEASE_VERSION ("
           fi
           "$bin" --version
 
