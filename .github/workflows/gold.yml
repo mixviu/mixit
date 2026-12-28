@@ -123,7 +123,9 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    timeout-minutes: 60
+    # Takes about 3 minutes. A download that stalls must end while the hub can
+    # still run the job again before the gold is due.
+    timeout-minutes: 10
     steps:
       # apps_bundle runs viu --validate-design (desktop libraries) and
       # third_party_notices runs cargo metadata (Rust).
