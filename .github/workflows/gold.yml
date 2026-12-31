@@ -59,10 +59,14 @@ jobs:
         run: |
           set -euo pipefail
           file=tools/release-set.conf.mix
-          grep -oE '^ *\{package: "[a-z0-9-]+", name: "[a-z0-9-]+"' "$file" |
-            sed -E 's/^ *\{package: "([^"]+)", name: "([^"]+)"$/\1 \2/' > rows
-          # Every row must have been understood, and mix must be there.
-          test "$(grep -c 'package:' "$file")" = "$(wc -l < rows)"
+          text=$(sed 's/--.*//' "$file")
+          row='\{package: "([a-z0-9-]+)", name: "([a-z0-9-]+)"(, profile: "[a-z0-9-]+")?\}'
+          printf '%s\n' "$text" | grep -oE "$row" | sed -E "s/$row/\1 \2/" > rows
+          # With those rows taken out, only the empty frame may be left: a row
+          # written any other way stops the build and is never skipped.
+          rest=$(printf '%s\n' "$text" | sed -E "s/$row//g" | tr -d '[:space:],')
+          test "$rest" = '{targets:["x86_64-unknown-linux-gnu"]binaries:[]}'
+          test -z "$(cut -d' ' -f2 rows | sort | uniq -d)"
           grep -qx 'mix mix' rows
           cat rows
           {
