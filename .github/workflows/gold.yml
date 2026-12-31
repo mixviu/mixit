@@ -31,20 +31,58 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  # The commit's own release set says which programs to build, so an older
+  # commit and one that adds or drops a program both build with this file.
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.set.outputs.include }}
+      names: ${{ steps.set.outputs.names }}
+      paths: ${{ steps.set.outputs.paths }}
+    steps:
+      - name: Check inputs
+        env:
+          SHA: ${{ inputs.sha }}
+        run: echo "$SHA" | grep -qxE '[0-9a-f]{40}'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mixviu/mixviu
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/release-set.conf.mix
+          sparse-checkout-cone-mode: false
+      - name: Read the release set
+        id: set
+        run: |
+          set -euo pipefail
+          file=tools/release-set.conf.mix
+          text=$(sed 's/--.*//' "$file")
+          row='\{package: "([a-z0-9-]+)", name: "([a-z0-9-]+)"(, profile: "[a-z0-9-]+")?\}'
+          printf '%s\n' "$text" | grep -oE "$row" | sed -E "s/$row/\1 \2/" > rows
+          # With those rows taken out, only the empty frame may be left: a row
+          # written any other way stops the build and is never skipped.
+          rest=$(printf '%s\n' "$text" | sed -E "s/$row//g" | tr -d '[:space:],')
+          test "$rest" = '{targets:["x86_64-unknown-linux-gnu"]binaries:[]}'
+          test -z "$(cut -d' ' -f2 rows | sort | uniq -d)"
+          grep -qx 'mix mix' rows
+          cat rows
+          {
+            echo "include=$(jq -cRn '[inputs | split(" ") | {package: .[0], name: .[1]}]' < rows)"
+            echo "names=$(cut -d' ' -f2 rows | paste -sd' ')"
+            echo 'paths<<END_OF_PATHS'
+            cut -d' ' -f2 rows | sed 's|^|art/|'
+            echo END_OF_PATHS
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - { package: mix, name: mix }
-          - { package: mixd, name: mixd }
-          - { package: viu, name: viu }
-          - { package: viud, name: viud }
-          - { package: av, name: av }
-          - { package: inputd, name: inputd }
-          - { package: portald, name: portald }
-          - { package: mix-mcp, name: mix-mcp }
-          - { package: indexd, name: indexd }
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     name: build ${{ matrix.name }}
     runs-on: ubuntu-24.04
     # Arch, like the CBC workers and mixviu's own hosted CI.
@@ -112,7 +150,7 @@ jobs:
           retention-days: 2
 
   bundle:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     container:
       image: archlinux:base-devel@sha256:2de80105abb49f813a85393c6758a4334deb6bcec4a2411bd2f059c0bee6ee4c
@@ -148,29 +186,22 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
           PROFILE: ${{ inputs.profile }}
+          NAMES: ${{ needs.plan.outputs.names }}
         run: |
           test "$(git rev-parse HEAD)" = "$SHA"
           rustup show active-toolchain || rustup toolchain install
           art="$GITHUB_WORKSPACE/art"
-          for b in mix mixd viu viud av inputd portald mix-mcp indexd; do chmod 0755 "$art/$b"; done
+          for b in $NAMES; do chmod 0755 "$art/$b"; done
           "$art/mix" tools/apps_bundle.mix "$art/apps.tar" --mix "$art/mix" --assets "$RUNNER_TEMP/mixviu-assets"
           cd "$art"
-          sha256sum mix mixd viu viud av inputd portald mix-mcp indexd apps.tar > SHA256SUMS
+          sha256sum $NAMES apps.tar > SHA256SUMS
           echo "$SHA" > MIXVIU_COMMIT
           echo "$PROFILE" > PROFILE
           cat *.metrics
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            art/mix
-            art/mixd
-            art/viu
-            art/viud
-            art/av
-            art/inputd
-            art/portald
-            art/mix-mcp
-            art/indexd
+            ${{ needs.plan.outputs.paths }}
             art/apps.tar
             art/SHA256SUMS
             art/MIXVIU_COMMIT
@@ -178,15 +209,7 @@ jobs:
         with:
           name: gold-${{ inputs.sha }}-${{ inputs.profile }}
           path: |
-            art/mix
-            art/mixd
-            art/viu
-            art/viud
-            art/av
-            art/inputd
-            art/portald
-            art/mix-mcp
-            art/indexd
+            ${{ needs.plan.outputs.paths }}
             art/apps.tar
             art/SHA256SUMS
             art/MIXVIU_COMMIT
